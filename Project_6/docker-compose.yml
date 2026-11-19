@@ -1,0 +1,138 @@
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: project6-postgres
+    environment:
+      POSTGRES_DB: shop
+      POSTGRES_USER: shop
+      POSTGRES_PASSWORD: shop
+    ports:
+      - "5433:5432"
+    volumes:
+      - project6_postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U shop -d shop"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    networks:
+      - project6-network
+
+  zookeeper:
+    image: confluentinc/cp-zookeeper:7.6.1
+    container_name: project6-zookeeper
+    environment:
+      ZOOKEEPER_CLIENT_PORT: 2181
+      ZOOKEEPER_TICK_TIME: 2000
+    networks:
+      - project6-network
+
+  kafka:
+    image: confluentinc/cp-kafka:7.6.1
+    container_name: project6-kafka
+    depends_on:
+      - zookeeper
+    ports:
+      - "9093:9093"
+    environment:
+      KAFKA_BROKER_ID: 1
+      KAFKA_ZOOKEEPER_CONNECT: zookeeper:2181
+      KAFKA_LISTENERS: INTERNAL://0.0.0.0:9092,EXTERNAL://0.0.0.0:9093
+      KAFKA_ADVERTISED_LISTENERS: INTERNAL://kafka:9092,EXTERNAL://localhost:9093
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: INTERNAL:PLAINTEXT,EXTERNAL:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: INTERNAL
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+    healthcheck:
+      test: ["CMD-SHELL", "kafka-topics --bootstrap-server localhost:9092 --list"]
+      interval: 10s
+      timeout: 10s
+      retries: 10
+    networks:
+      - project6-network
+
+  catalog-service:
+    build: .
+    container_name: project6-catalog
+    command: python -m app.catalog_server
+    environment:
+      DATABASE_URL: postgresql+asyncpg://shop:shop@postgres:5432/shop
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "50051:50051"
+    networks:
+      - project6-network
+
+  users-service:
+    build: .
+    container_name: project6-users
+    command: uvicorn app.users_service:app --host 0.0.0.0 --port 8001
+    environment:
+      DATABASE_URL: postgresql+asyncpg://shop:shop@postgres:5432/shop
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "8001:8001"
+    networks:
+      - project6-network
+
+  orders-service:
+    build: .
+    container_name: project6-orders
+    command: uvicorn app.orders_service:app --host 0.0.0.0 --port 8003
+    environment:
+      DATABASE_URL: postgresql+asyncpg://shop:shop@postgres:5432/shop
+      CATALOG_GRPC_HOST: catalog-service:50051
+    depends_on:
+      postgres:
+        condition: service_healthy
+      catalog-service:
+        condition: service_started
+    ports:
+      - "8003:8003"
+    networks:
+      - project6-network
+
+  
+  outbox-publisher:
+    build: .
+    container_name: project6-outbox-publisher
+    command: python -m app.outbox_publisher
+    environment:
+      DATABASE_URL: postgresql+asyncpg://shop:shop@postgres:5432/shop
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+    depends_on:
+      postgres:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+    networks:
+      - project6-network
+
+
+  api-gateway:
+    build: .
+    container_name: project6-gateway
+    command: uvicorn gateway.aggregator:app --host 0.0.0.0 --port 8004
+    environment:
+      USERS_URL: http://users-service:8001
+      ORDERS_URL: http://orders-service:8003
+      CATALOG_GRPC_HOST: catalog-service:50051
+    depends_on:
+      - users-service
+      - orders-service
+      - catalog-service
+    ports:
+      - "8004:8004"
+    networks:
+      - project6-network
+
+volumes:
+  project6_postgres_data:
+
+networks:
+  project6-network:
+    name: project6-network
