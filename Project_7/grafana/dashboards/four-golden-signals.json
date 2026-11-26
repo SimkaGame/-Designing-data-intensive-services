@@ -1,0 +1,35 @@
+{
+  "uid": "project7-golden-signals",
+  "title": "Project 7 — Four Golden Signals",
+  "tags": ["project7", "observability"],
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "5s",
+  "panels": [
+    {
+      "id": 1, "type": "timeseries", "title": "Traffic (RPS)",
+      "gridPos": {"x": 0, "y": 0, "w": 12, "h": 8},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "targets": [{"expr": "sum(rate(http_requests_total[1m]))", "legendFormat": "RPS", "refId": "A"}]
+    },
+    {
+      "id": 2, "type": "timeseries", "title": "Latency p95",
+      "gridPos": {"x": 12, "y": 0, "w": 12, "h": 8},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "targets": [{"expr": "histogram_quantile(0.95, sum(rate(http_request_duration_seconds_bucket[5m])) by (le))", "legendFormat": "p95", "refId": "A"}]
+    },
+    {
+      "id": 3, "type": "timeseries", "title": "Error rate (5xx)",
+      "gridPos": {"x": 0, "y": 8, "w": 12, "h": 8},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "targets": [{"expr": "sum(rate(http_requests_total{status=~\"5..\"}[5m])) / clamp_min(sum(rate(http_requests_total[5m])), 1e-9)", "legendFormat": "Error rate", "refId": "A"}]
+    },
+    {
+      "id": 4, "type": "timeseries", "title": "Circuit Breaker State",
+      "gridPos": {"x": 12, "y": 8, "w": 12, "h": 8},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "targets": [{"expr": "circuit_breaker_state", "legendFormat": "{{service}}", "refId": "A"}]
+    }
+  ]
+}

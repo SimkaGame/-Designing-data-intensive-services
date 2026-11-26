@@ -1,0 +1,29 @@
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+
+rule_files:
+  - /etc/prometheus/alert.rules.yml
+
+scrape_configs:
+  - job_name: users-service
+    static_configs:
+      - targets: ["users-service:8001"]
+  - job_name: orders-service
+    static_configs:
+      - targets: ["orders-service:8003"]
+  - job_name: api-gateway
+    static_configs:
+      - targets: ["api-gateway:8004"]
+  - job_name: catalog-service-1
+    static_configs:
+      - targets: ["project7-catalog-1:8002"]
+  - job_name: catalog-service-2
+    static_configs:
+      - targets: ["catalog-service-2:8002"]
+  - job_name: catalog-service-3
+    static_configs:
+      - targets: ["catalog-service-3:8002"]
+  - job_name: prometheus
+    static_configs:
+      - targets: ["localhost:9090"]

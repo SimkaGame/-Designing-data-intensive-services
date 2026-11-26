@@ -1,0 +1,251 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: project7-postgres
+    environment:
+      POSTGRES_DB: shop
+      POSTGRES_USER: shop
+      POSTGRES_PASSWORD: shop
+    ports:
+      - "5433:5432"
+    volumes:
+      - project7_postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U shop -d shop"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    networks: [project7-network]
+
+  zookeeper:
+    image: confluentinc/cp-zookeeper:7.6.1
+    container_name: project7-zookeeper
+    environment:
+      ZOOKEEPER_CLIENT_PORT: 2181
+      ZOOKEEPER_TICK_TIME: 2000
+    networks: [project7-network]
+
+  kafka:
+    image: confluentinc/cp-kafka:7.6.1
+    container_name: project7-kafka
+    depends_on: [zookeeper]
+    ports:
+      - "9093:9093"
+    environment:
+      KAFKA_BROKER_ID: 1
+      KAFKA_ZOOKEEPER_CONNECT: zookeeper:2181
+      KAFKA_LISTENERS: INTERNAL://0.0.0.0:9092,EXTERNAL://0.0.0.0:9093
+      KAFKA_ADVERTISED_LISTENERS: INTERNAL://kafka:9092,EXTERNAL://localhost:9093
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: INTERNAL:PLAINTEXT,EXTERNAL:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: INTERNAL
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+    healthcheck:
+      test: ["CMD-SHELL", "kafka-topics --bootstrap-server localhost:9092 --list"]
+      interval: 10s
+      timeout: 10s
+      retries: 10
+    networks: [project7-network]
+
+  redis:
+    image: redis:7-alpine
+    container_name: project7-redis
+    ports:
+      - "6379:6379"
+    networks: [project7-network]
+
+  catalog-service:
+    build: .
+    container_name: project7-catalog-1
+    command: python -m app.catalog_server
+    environment:
+      DATABASE_URL: postgresql+asyncpg://shop:shop@postgres:5432/shop
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "50051:50051"
+    networks:
+      project7-network:
+        aliases: [catalog-service]
+
+  catalog-service-2:
+    build: .
+    container_name: project7-catalog-2
+    command: python -m app.catalog_server
+    environment:
+      DATABASE_URL: postgresql+asyncpg://shop:shop@postgres:5432/shop
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      project7-network:
+        aliases: [catalog-service]
+
+  catalog-service-3:
+    build: .
+    container_name: project7-catalog-3
+    command: python -m app.catalog_server
+    environment:
+      DATABASE_URL: postgresql+asyncpg://shop:shop@postgres:5432/shop
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      project7-network:
+        aliases: [catalog-service]
+
+  users-service:
+    build: .
+    container_name: project7-users
+    command: uvicorn app.users_service:app --host 0.0.0.0 --port 8001
+    environment:
+      DATABASE_URL: postgresql+asyncpg://shop:shop@postgres:5432/shop
+      OTEL_SERVICE_NAME: users-service
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4317
+    depends_on:
+      postgres:
+        condition: service_healthy
+      otel-collector:
+        condition: service_started
+    ports:
+      - "8001:8001"
+    networks: [project7-network]
+
+  orders-service:
+    build: .
+    container_name: project7-orders
+    command: uvicorn app.orders_service:app --host 0.0.0.0 --port 8003
+    environment:
+      DATABASE_URL: postgresql+asyncpg://shop:shop@postgres:5432/shop
+      CATALOG_GRPC_HOST: catalog-service:50051
+      OTEL_SERVICE_NAME: orders-service
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4317
+    depends_on:
+      postgres:
+        condition: service_healthy
+      catalog-service:
+        condition: service_started
+      catalog-service-2:
+        condition: service_started
+      catalog-service-3:
+        condition: service_started
+      otel-collector:
+        condition: service_started
+    ports:
+      - "8003:8003"
+    networks: [project7-network]
+
+  outbox-publisher:
+    build: .
+    container_name: project7-outbox-publisher
+    command: python -m app.outbox_publisher
+    environment:
+      DATABASE_URL: postgresql+asyncpg://shop:shop@postgres:5432/shop
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+    depends_on:
+      postgres:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+    networks: [project7-network]
+
+  api-gateway:
+    build: .
+    container_name: project7-gateway
+    command: uvicorn gateway.aggregator:app --host 0.0.0.0 --port 8004
+    environment:
+      USERS_URL: http://users-service:8001
+      ORDERS_URL: http://orders-service:8003
+      CATALOG_GRPC_HOST: catalog-service:50051
+      REDIS_URL: redis://redis:6379/0
+      OTEL_SERVICE_NAME: api-gateway
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4317
+    depends_on:
+      - users-service
+      - orders-service
+      - catalog-service
+      - catalog-service-2
+      - catalog-service-3
+      - redis
+      - otel-collector
+    ports:
+      - "8004:8004"
+    networks: [project7-network]
+
+  nginx:
+    image: nginx:1.27-alpine
+    container_name: project7-nginx
+    ports:
+      - "8080:80"
+    volumes:
+      - ./nginx.conf:/etc/nginx/nginx.conf:ro
+    depends_on:
+      - api-gateway
+      - orders-service
+    networks: [project7-network]
+
+  prometheus:
+    image: prom/prometheus:v2.55.0
+    container_name: project7-prometheus
+    command:
+      - "--config.file=/etc/prometheus/prometheus.yml"
+      - "--storage.tsdb.retention.time=15d"
+    volumes:
+      - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./monitoring/alert.rules.yml:/etc/prometheus/alert.rules.yml:ro
+      - project7_prometheus_data:/prometheus
+    ports:
+      - "9090:9090"
+    depends_on:
+      - users-service
+      - orders-service
+      - api-gateway
+      - catalog-service
+      - catalog-service-2
+      - catalog-service-3
+    networks: [project7-network]
+
+  grafana:
+    image: grafana/grafana:11.3.0
+    container_name: project7-grafana
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: admin
+    volumes:
+      - project7_grafana_data:/var/lib/grafana
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
+    ports:
+      - "3000:3000"
+    depends_on: [prometheus]
+    networks: [project7-network]
+
+  jaeger:
+    image: jaegertracing/all-in-one:1.62.0
+    container_name: project7-jaeger
+    environment:
+      COLLECTOR_OTLP_ENABLED: "true"
+    ports:
+      - "16686:16686"
+      - "14250:14250"
+      - "4317:4317"
+      - "4318:4318"
+    networks: [project7-network]
+
+  otel-collector:
+    image: otel/opentelemetry-collector-contrib:0.111.0
+    container_name: project7-otel-collector
+    command: ["--config=/etc/otel-collector-config.yaml"]
+    volumes:
+      - ./otel/otel-collector-config.yaml:/etc/otel-collector-config.yaml:ro
+    depends_on: [jaeger]
+    networks: [project7-network]
+
+volumes:
+  project7_postgres_data:
+  project7_prometheus_data:
+  project7_grafana_data:
+
+networks:
+  project7-network:
+    name: project7-network
