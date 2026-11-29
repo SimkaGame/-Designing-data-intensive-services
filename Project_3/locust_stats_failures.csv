@@ -1,3 +1,0 @@
-Method,Name,Error,Occurrences,First Seen,Last Seen
-GET,/products?limit=50,"ConnectionRefusedError(10061, '[WinError 10061] Подключение не установлено, т.к. конечный компьютер отверг запрос на подключение.')",1701,2026-10-29T14:05:29Z,2026-10-29T14:06:26Z
-GET,/products/1001,"ConnectionRefusedError(10061, '[WinError 10061] Подключение не установлено, т.к. конечный компьютер отверг запрос на подключение.')",609,2026-10-29T14:05:29Z,2026-10-29T14:06:26Z
