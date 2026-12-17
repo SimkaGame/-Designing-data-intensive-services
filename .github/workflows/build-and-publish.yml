@@ -16,7 +16,7 @@ jobs:
     runs-on: ubuntu-latest
     defaults:
       run:
-        working-directory: ./Module 8
+        working-directory: ./module 8
     steps:
       - uses: actions/checkout@v4
 
@@ -40,3 +40,4 @@ jobs:
 
       - name: Push image
         run: docker push $IMAGE:${{ github.sha }}
+
