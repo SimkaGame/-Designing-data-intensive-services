@@ -1,0 +1,8 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: catalog-config
+  namespace: highload
+data:
+  APP_ENV: "dev"
+  LOG_LEVEL: "INFO"
